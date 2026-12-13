@@ -25,19 +25,21 @@ static char *getword(FILE *f)
 	return getdelim(&s, (size_t [1]){0}, 0, f) < 0 ? 0 : s;
 }
 
-struct forked_args {
+struct wordexp_args {
 	const char *s;
-	char *redir;
-	int *p;
+	int out, null;
 };
 
-static int do_wordexp_forked(void *args_) {
-	struct forked_args *args = args_;
-	if (args->p[1] == 1) fcntl(1, F_SETFD, 0);
-	else dup2(args->p[1], 1);
+static int wordexp_child(void *arg)
+{
+	struct wordexp_args *a = arg;
+	if (a->out == 1) fcntl(1, F_SETFD, 0);
+	else dup2(a->out, 1);
+	if (a->null == 2) fcntl(2, F_SETFD, 0);
+	else dup2(a->null, 2);
 	execl("/bin/sh", "sh", "-c",
-		"eval \"printf %s\\\\\\\\0 x $1 $2\"",
-		"sh", args->s, args->redir, (char *)0);
+		"eval \"set --;printf %s\\\\\\\\0 x $1\"",
+		"sh", a->s, (char *)0);
 	_exit(1);
 }
 
@@ -47,8 +49,8 @@ static int do_wordexp(const char *s, wordexp_t *we, int flags)
 	int sq=0, dq=0;
 	size_t np=0;
 	char *w, **tmp;
-	char *redir = (flags & WRDE_SHOWERR) ? "" : "2>/dev/null";
 	int err = 0;
+	int null = -1;
 	FILE *f;
 	size_t wc = 0;
 	char **wv = 0;
@@ -115,22 +117,24 @@ static int do_wordexp(const char *s, wordexp_t *we, int flags)
 	}
 
 	if (pipe2(p, O_CLOEXEC) < 0) goto nospace;
+	if (!(flags & WRDE_SHOWERR)) {
+		null = open("/dev/null", O_WRONLY|O_CLOEXEC);
+		if (null < 0) goto nospace;
+	}
 	__block_all_sigs(&set);
 	char child_stack[4096];
-	struct forked_args args = {
-		.s = s,
-		.redir = redir,
-		.p = p,
-	};
-  pid = clone(do_wordexp_forked, child_stack + sizeof(child_stack),
-              CLONE_VM | CLONE_VFORK | SIGCHLD, &args);
-  __restore_sigs(&set);
+	struct wordexp_args args = { s, p[1], null };
+	pid = clone(wordexp_child, child_stack + sizeof child_stack,
+		CLONE_VM | CLONE_VFORK | SIGCHLD, &args);
+	__restore_sigs(&set);
 	if (pid < 0) {
 		close(p[0]);
 		close(p[1]);
+		close(null);
 		goto nospace;
 	}
 	close(p[1]);
+	close(null);
 	
 	f = fdopen(p[0], "r");
 	if (!f) {
@@ -153,7 +157,10 @@ static int do_wordexp(const char *s, wordexp_t *we, int flags)
 		if (i+1 >= l) {
 			l += l/2+10;
 			tmp = realloc(wv, l*sizeof(char *));
-			if (!tmp) break;
+			if (!tmp) {
+				free(w);
+				break;
+			}
 			wv = tmp;
 		}
 		wv[i++] = w;
