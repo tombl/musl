@@ -13,9 +13,9 @@ hidden void _dlstart(void) {
 #endif
 
 #ifdef START_is_start
+#define CRT_ARCH_NO_START_C
 void __wasm_call_ctors(void);
 int __main_void(void);
-hidden void _start_c(long *p);
 hidden void _start(void) {
 	if (__syscall(SYS_wasm_get_args, __wasm_process_args,
 	    sizeof(args_buf)) < 0) __builtin_trap();

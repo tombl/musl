@@ -6,6 +6,7 @@
 
 #include "crt_arch.h"
 
+#ifndef CRT_ARCH_NO_START_C
 int main(int, char **, char **);
 weak void _init();
 weak void _fini();
@@ -18,3 +19,4 @@ hidden void _start_c(long *p)
 	char **argv = (void *)(p+1);
 	__libc_start_main(main, argc, argv, _init, _fini, 0);
 }
+#endif
