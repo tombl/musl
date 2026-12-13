@@ -22,3 +22,6 @@ TYPEDEF double double_t;
 #endif
 
 TYPEDEF struct { long long __ll; long double __ld; } max_align_t;
+
+/* The 8-byte alignment of tv_sec supplies the trailing padding on wasm32. */
+STRUCT timespec { _Int64 tv_sec; long tv_nsec; };
