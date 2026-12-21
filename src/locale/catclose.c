@@ -9,6 +9,6 @@
 int catclose (nl_catd catd)
 {
 	char *map = (char *)catd;
-	__unmap_file(map, V(map+8)+20);
+	munmap(map, V(map+8)+20);
 	return 0;
 }

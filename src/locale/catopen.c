@@ -18,7 +18,7 @@ static nl_catd do_catopen(const char *name)
 	/* Size recorded in the file must match file size; otherwise
 	 * the information needed to unmap the file will be lost. */
 	if (!map || V(map) != 0xff88ff89 || 20+V(map+8) != size) {
-		if(map) __unmap_file((void *)map, size);
+		if(map) munmap((void *)map, size);
 		errno = ENOENT;
 		return (nl_catd)-1;
 	}

@@ -26,7 +26,8 @@ void __unmapself(void *base, size_t size)
 #else
 void __unmapself(void *base, size_t size)
 {
-	__libc_free(base);
+	/* Both syscalls use only Wasm locals after the stack is gone. */
+	__syscall(SYS_munmap, base, size);
 	__syscall(SYS_exit, 0);
 }
 #endif

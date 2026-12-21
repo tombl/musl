@@ -5,8 +5,6 @@
 #include <sys/mman.h>
 #include <errno.h>
 
-void *sbrk(intptr_t);
-
 #include "meta.h"
 
 LOCK_OBJ_DEF;
@@ -56,15 +54,44 @@ struct meta *alloc_meta(void)
 	if (pagesize < 4096) pagesize = 4096;
 	if ((m = dequeue_head(&ctx.free_meta_head))) return m;
 	if (!ctx.avail_meta_count) {
+		int need_unprotect = 1;
+		if (!ctx.avail_meta_area_count && ctx.brk!=-1) {
+			uintptr_t new = ctx.brk + pagesize;
+			int need_guard = 0;
+			if (!ctx.brk) {
+				need_guard = 1;
+				ctx.brk = brk(0);
+				// some ancient kernels returned _ebss
+				// instead of next page as initial brk.
+				ctx.brk += -ctx.brk & (pagesize-1);
+				new = ctx.brk + 2*pagesize;
+			}
+			if (brk(new) != new) {
+				ctx.brk = -1;
+			} else {
+				if (need_guard) mmap((void *)ctx.brk, pagesize,
+					PROT_NONE, MAP_ANON|MAP_PRIVATE|MAP_FIXED, -1, 0);
+				ctx.brk = new;
+				ctx.avail_meta_areas = (void *)(new - pagesize);
+				ctx.avail_meta_area_count = pagesize>>12;
+				need_unprotect = 0;
+			}
+		}
 		if (!ctx.avail_meta_area_count) {
-			size_t reserve = pagesize + 4096;
-			unsigned char *area = sbrk(reserve);
-			if (area == MAP_FAILED) return 0;
-			ctx.avail_meta_areas = (void *)
-				((uintptr_t)(area + 4095) & -4096UL);
-			ctx.avail_meta_area_count = pagesize>>12;
+			size_t n = 2UL << ctx.meta_alloc_shift;
+			p = mmap(0, n*pagesize, PROT_NONE,
+				MAP_PRIVATE|MAP_ANON, -1, 0);
+			if (p==MAP_FAILED) return 0;
+			ctx.avail_meta_areas = p + pagesize;
+			ctx.avail_meta_area_count = (n-1)*(pagesize>>12);
+			ctx.meta_alloc_shift++;
 		}
 		p = ctx.avail_meta_areas;
+		if ((uintptr_t)p & (pagesize-1)) need_unprotect = 0;
+		if (need_unprotect)
+			if (mprotect(p, pagesize, PROT_READ|PROT_WRITE)
+			    && errno != ENOSYS)
+				return 0;
 		ctx.avail_meta_area_count--;
 		ctx.avail_meta_areas = p + 4096;
 		if (ctx.meta_area_tail) {
@@ -219,11 +246,7 @@ static struct meta *alloc_group(int sc, size_t req)
 			}
 		}
 
-#ifdef __wasm__
-		p = __malloc_map_alloc(needed);
-#else
 		p = mmap(0, needed, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON, -1, 0);
-#endif
 		if (p==MAP_FAILED) {
 			free_meta(m);
 			return 0;
@@ -284,23 +307,6 @@ void *malloc(size_t n)
 
 	if (n >= MMAP_THRESHOLD) {
 		size_t needed = n + IB + UNIT;
-#ifdef __wasm__
-		/* mmap reserves the partial final maplen page implicitly. */
-		needed += -needed & 4095;
-		wrlock();
-		step_seq();
-		g = alloc_meta();
-		if (!g) {
-			unlock();
-			return 0;
-		}
-		void *p = __malloc_map_alloc(needed);
-		if (p==MAP_FAILED) {
-			free_meta(g);
-			unlock();
-			return 0;
-		}
-#else
 		void *p = mmap(0, needed, PROT_READ|PROT_WRITE,
 			MAP_PRIVATE|MAP_ANON, -1, 0);
 		if (p==MAP_FAILED) return 0;
@@ -312,7 +318,6 @@ void *malloc(size_t n)
 			munmap(p, needed);
 			return 0;
 		}
-#endif
 		g->mem = p;
 		g->mem->meta = g;
 		g->last_idx = 0;

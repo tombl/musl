@@ -119,13 +119,11 @@ void free(void *p)
 	if (((uintptr_t)(start-1) ^ (uintptr_t)end) >= 2*PGSZ && g->last_idx) {
 		unsigned char *base = start + (-(uintptr_t)start & (PGSZ-1));
 		size_t len = (end-base) & -PGSZ;
-		#ifdef USE_MADV_FREE
-		if (len) {
+		if (len && USE_MADV_FREE) {
 			int e = errno;
 			madvise(base, len, MADV_FREE);
 			errno = e;
 		}
-		#endif
 	}
 
 	// atomic free without locking if this is neither first or last slot
@@ -144,16 +142,10 @@ void free(void *p)
 
 	wrlock();
 	struct mapinfo mi = nontrivial_free(g, idx);
-#ifdef __wasm__
-	if (mi.len)
-		__malloc_map_free(mi.base, mi.len);
-#endif
 	unlock();
-#ifndef __wasm__
 	if (mi.len) {
 		int e = errno;
 		munmap(mi.base, mi.len);
 		errno = e;
 	}
-#endif
 }

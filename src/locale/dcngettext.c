@@ -205,7 +205,7 @@ notrans:
 
 		p = calloc(sizeof *p, 1);
 		if (!p) {
-			__unmap_file((void *)map, map_size);
+			__munmap((void *)map, map_size);
 			goto notrans;
 		}
 		p->cat = category;
