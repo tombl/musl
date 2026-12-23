@@ -20,9 +20,15 @@ struct __jmp_buf_impl {
 	struct __wasm_longjmp_args arg;
 };
 
-// LLVM uses tag 1 (__c_longjmp) for the longjmp exception; the linker
-// synthesises the tag. See llvm/include/llvm/CodeGen/WasmEHFuncInfo.h.
+// LLVM uses tag 1 (__c_longjmp) for the longjmp exception. See
+// llvm/include/llvm/CodeGen/WasmEHFuncInfo.h.
 #define WASM_C_LONGJMP 1
+
+// Every setjmp and longjmp call refers to the tag, and the libc that implements
+// them defines it, once. Before LLVM 23, compiler-rt did.
+__asm__(".globl __c_longjmp\n"
+	".tagtype __c_longjmp i32\n"
+	"__c_longjmp:\n");
 
 void __wasm_longjmp(void *env, int val)
 {
