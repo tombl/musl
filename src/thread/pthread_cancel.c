@@ -35,17 +35,16 @@ long __syscall_cp_c(syscall_arg_t nr,
 		return __syscall(nr, u, v, w, x, y, z);
 
 #ifdef __wasm__
+	/* A signal that arrives between the check and the syscall is only
+	 * delivered by the syscall, which it interrupts. */
 	if (self->cancel) return __cancel();
 	r = __syscall(nr, u, v, w, x, y, z);
-	if (nr!=SYS_close && self->cancel &&
-	    self->canceldisable != PTHREAD_CANCEL_DISABLE)
-		r = __cancel();
 #else
 	r = __syscall_cp_asm(&self->cancel, nr, u, v, w, x, y, z);
+#endif
 	if (r==-EINTR && nr!=SYS_close && self->cancel &&
 	    self->canceldisable != PTHREAD_CANCEL_DISABLE)
 		r = __cancel();
-#endif
 	return r;
 }
 
@@ -75,8 +74,8 @@ static void cancel_handler(int sig, siginfo_t *si, void *ctx)
 
 #ifdef __wasm__
 	/* WebAssembly cannot redirect the interrupted program counter. Async
-	 * cancellation was handled above; leave deferred cancellation pending
-	 * for the cancellation-point syscall wrapper. */
+	 * cancellation was handled above; for deferred cancellation the
+	 * interrupted syscall fails with EINTR, and __syscall_cp_c acts on it. */
 	return;
 #else
 	extern hidden const char __cp_begin[1], __cp_end[1], __cp_cancel[1];
@@ -103,7 +102,12 @@ void __testcancel()
 static void init_cancellation()
 {
 	struct sigaction sa = {
+#ifdef __wasm__
+		/* The handler cannot stop a restart, so there must be none. */
+		.sa_flags = SA_SIGINFO | SA_ONSTACK,
+#else
 		.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK,
+#endif
 		.sa_sigaction = cancel_handler
 	};
 	memset(&sa.sa_mask, -1, _NSIG/8);
@@ -123,5 +127,12 @@ int pthread_cancel(pthread_t t)
 			pthread_exit(PTHREAD_CANCELED);
 		return 0;
 	}
+#ifdef __wasm__
+	/* The signal would make a blocked syscall fail with EINTR, which a
+	 * thread that has disabled cancellation must not see. Once it enables
+	 * cancellation, its next cancellation point finds t->cancel set. */
+	a_barrier();
+	if (t->canceldisable == PTHREAD_CANCEL_DISABLE) return 0;
+#endif
 	return pthread_kill(t, SIGCANCEL);
 }
