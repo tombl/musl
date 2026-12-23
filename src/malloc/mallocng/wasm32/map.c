@@ -14,7 +14,8 @@ struct free_map {
 /*
  * mallocng normally gets these regions from mmap. wasm instead owns one
  * sbrk-backed arena whose free extents are address-ordered and coalesced.
- * Every entry point is called with mallocng's global lock held.
+ * __malloc_map_alloc and __malloc_map_free are called with mallocng's global
+ * lock held.
  */
 static struct free_map *free_maps;
 
@@ -95,4 +96,55 @@ void __malloc_map_free(void *base, size_t len)
 		map->next = next->next;
 		map->len += next->len;
 	}
+}
+
+static int grow(char *end, size_t more)
+{
+	struct free_map **link = &free_maps;
+
+	while (*link && (char *)*link < end)
+		link = &(*link)->next;
+
+	struct free_map *next = *link;
+	size_t room = (char *)next == end ? next->len : 0;
+
+	if (room > more) {
+		struct free_map rest = { next->next, room - more };
+		*link = (void *)(end + more);
+		**link = rest;
+		return 0;
+	}
+	if (room < more) {
+		char *top = end + room;
+		if (more - room > INTPTR_MAX || sbrk(0) != top)
+			return -1;
+		char *p = sbrk((intptr_t)(more - room));
+		if (p == (void *)-1)
+			return -1;
+		if (p != top) {
+			/* The program moved the break in the meantime. */
+			__malloc_map_free(p, more - room);
+			return -1;
+		}
+	}
+	if (room)
+		*link = next->next;
+	return 0;
+}
+
+/*
+ * mremap without MREMAP_MAYMOVE for realloc. A region can grow into the free
+ * extent behind it and past the end of the heap. The new part may be dirty.
+ */
+void *__malloc_map_resize(void *base, size_t old, size_t len)
+{
+	int ret = 0;
+
+	wrlock();
+	if (len < old)
+		__malloc_map_free((char *)base + len, old - len);
+	else if (len > old)
+		ret = grow((char *)base + old, len - old);
+	unlock();
+	return ret ? (void *)-1 : base;
 }

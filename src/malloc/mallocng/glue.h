@@ -40,7 +40,11 @@
 #define mmap __mmap
 #define munmap __munmap
 #define madvise __madvise
+#ifdef __wasm__
+#define mremap(p, old, len, flags) __malloc_map_resize(p, old, len)
+#else
 #define mremap __mremap
+#endif
 #define mprotect __mprotect
 
 #define DISABLE_ALIGNED_ALLOC (__malloc_replaced && !__aligned_alloc_replaced)
