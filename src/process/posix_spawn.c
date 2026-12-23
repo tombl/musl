@@ -29,6 +29,37 @@ static int __sys_dup2(int old, int new)
 #endif
 }
 
+#ifdef __wasm__
+/* A child that stops before it execs hangs its parent, which cannot stop,
+ * or do anything else, until the child has execed. ^Z sends SIGTSTP to both,
+ * so whoever waits for the parent to stop hangs too. Starting a program takes
+ * long enough here to make that likely. The child notes a stop signal instead,
+ * and the parent sends it again once exec has restored the default action.
+ * Both run with __abort_lock held, so there is one child at a time. SIGSTOP
+ * cannot be caught. */
+static volatile int stop;
+
+static void note_stop(int sig)
+{
+	stop = sig == SIGCONT ? 0 : sig;
+}
+
+static void catch_stops(void)
+{
+	static const char sigs[] = { SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT };
+	struct sigaction sa;
+	size_t i;
+
+	for (i=0; i<sizeof sigs; i++) {
+		__libc_sigaction(sigs[i], 0, &sa);
+		if (sa.sa_handler == SIG_IGN) continue;
+		sa = (struct sigaction){ .sa_handler = note_stop, .sa_flags = SA_RESTART };
+		sigfillset(&sa.sa_mask);
+		__libc_sigaction(sigs[i], &sa, 0);
+	}
+}
+#endif
+
 static int child(void *args_vp)
 {
 	int i, ret;
@@ -145,6 +176,9 @@ static int child(void *args_vp)
 	 * in this process there are no threads or signal handlers. */
 	__syscall(SYS_fcntl, p, F_SETFD, FD_CLOEXEC);
 
+#ifdef __wasm__
+	catch_stops();
+#endif
 	pthread_sigmask(SIG_SETMASK, (attr->__flags & POSIX_SPAWN_SETSIGMASK)
 		? &attr->__mask : &args->oldmask, 0);
 
@@ -195,8 +229,14 @@ int posix_spawn(pid_t *restrict res, const char *restrict path,
 		goto fail;
 	}
 
+#ifdef __wasm__
+	stop = 0;
+#endif
 	pid = __clone(child, stack+sizeof stack,
 		CLONE_VM|CLONE_VFORK|SIGCHLD, &args);
+#ifdef __wasm__
+	if (pid > 0 && stop) kill(pid, stop);
+#endif
 	close(args.p[1]);
 	UNLOCK(__abort_lock);
 
