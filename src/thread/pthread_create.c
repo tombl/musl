@@ -2,6 +2,7 @@
 #include "pthread_impl.h"
 #include "stdio_impl.h"
 #include "libc.h"
+#include "wasm_callback.h"
 #include "lock.h"
 #include <sys/mman.h>
 #include <stdlib.h>
@@ -69,7 +70,7 @@ _Noreturn void __pthread_exit(void *result)
 		void (*f)(void *) = self->cancelbuf->__f;
 		void *x = self->cancelbuf->__x;
 		self->cancelbuf = self->cancelbuf->__next;
-		f(x);
+		CALL_CALLBACK(f, x);
 	}
 
 	__pthread_tsd_run_dtors();
@@ -214,7 +215,7 @@ static int start(void *p)
 		}
 	}
 	__syscall(SYS_rt_sigprocmask, SIG_SETMASK, &args->sig_mask, 0, _NSIG/8);
-	__pthread_exit(args->start_func(args->start_arg));
+	__pthread_exit((void *)CALL_CALLBACK(args->start_func, args->start_arg));
 	return 0;
 }
 

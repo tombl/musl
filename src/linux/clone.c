@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include <sched.h>
 #include "pthread_impl.h"
+#include "wasm_callback.h"
 #include "syscall.h"
 #include "lock.h"
 #include "fork_impl.h"
@@ -18,7 +19,7 @@ static int clone_start(void *arg)
 	struct clone_start_args *csa = arg;
 	__post_Fork(0);
 	__restore_sigs(&csa->sigmask);
-	return csa->func(csa->arg);
+	return CALL_CALLBACK(csa->func, csa->arg);
 }
 
 int clone(int (*func)(void *), void *stack, int flags, void *arg, ...)

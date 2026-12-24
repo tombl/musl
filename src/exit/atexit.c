@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "libc.h"
 #include "lock.h"
+#include "wasm_callback.h"
 #include "fork_impl.h"
 
 #define malloc __libc_malloc
@@ -82,7 +83,8 @@ int __cxa_atexit(void (*func)(void *), void *arg, void *dso)
 
 static void call(void *p)
 {
-	((void (*)(void))(uintptr_t)p)();
+	void (*f)(void) = (void (*)(void))(uintptr_t)p;
+	CALL_CALLBACK_VOID(f);
 }
 
 int atexit(void (*func)(void))

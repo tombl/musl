@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "pthread_impl.h"
+#include "wasm_callback.h"
 #include "sys/syscall.h"
 #include <sched.h>
 #include <stdarg.h>
@@ -37,7 +38,7 @@ struct clone_entry_arg {
 
 __attribute__((__noreturn__, __noinline__))
 static void clone_entry_inner(int (*func)(void *), void *arg) {
-  int status = func(arg);
+  int status = CALL_CALLBACK(func, arg);
   __syscall(SYS_exit, status);
   __builtin_unreachable();
 }

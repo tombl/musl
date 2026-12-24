@@ -19,3 +19,11 @@ WASM_SJLJ_OBJS = \
 	obj/src/setjmp/wasm32/wasm_longjmp.o obj/src/setjmp/wasm32/wasm_longjmp.lo \
 	obj/src/signal/wasm32/siglongjmp.o obj/src/signal/wasm32/siglongjmp.lo
 $(WASM_SJLJ_OBJS): CFLAGS_ALL += -mllvm -wasm-enable-sjlj
+
+# These find the type of a callback that a program may have defined with fewer
+# parameters, with ref.test. Every engine with the final exception handling
+# proposal, which the port already needs, has it.
+WASM_REFTEST_OBJS = \
+	obj/src/internal/wasm32/call_callback.o obj/src/internal/wasm32/call_callback.lo \
+	obj/src/signal/wasm32/restore.o obj/src/signal/wasm32/restore.lo
+$(WASM_REFTEST_OBJS): CFLAGS_ALL += -mreference-types -mgc

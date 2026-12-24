@@ -1,4 +1,5 @@
 #include "pthread_impl.h"
+#include "wasm_callback.h"
 
 static void dummy(struct __ptcb *cb)
 {
@@ -16,5 +17,5 @@ void _pthread_cleanup_push(struct __ptcb *cb, void (*f)(void *), void *x)
 void _pthread_cleanup_pop(struct __ptcb *cb, int run)
 {
 	__do_cleanup_pop(cb);
-	if (run) cb->__f(cb->__x);
+	if (run) CALL_CALLBACK(cb->__f, cb->__x);
 }

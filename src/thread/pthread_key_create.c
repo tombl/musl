@@ -1,4 +1,5 @@
 #include "pthread_impl.h"
+#include "wasm_callback.h"
 #include "fork_impl.h"
 
 volatile size_t __pthread_tsd_size = sizeof(void *) * PTHREAD_KEYS_MAX;
@@ -87,7 +88,7 @@ void __pthread_tsd_run_dtors()
 			self->tsd[i] = 0;
 			if (val && dtor && dtor != nodtor) {
 				__pthread_rwlock_unlock(&key_lock);
-				dtor(val);
+				CALL_CALLBACK(dtor, val);
 				__pthread_rwlock_rdlock(&key_lock);
 			}
 		}

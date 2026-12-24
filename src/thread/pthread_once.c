@@ -1,4 +1,5 @@
 #include "pthread_impl.h"
+#include "wasm_callback.h"
 
 static void undo(void *control)
 {
@@ -19,7 +20,7 @@ hidden int __pthread_once_full(pthread_once_t *control, void (*init)(void))
 	for (;;) switch (a_cas(control, 0, 1)) {
 	case 0:
 		pthread_cleanup_push(undo, control);
-		init();
+		CALL_CALLBACK_VOID(init);
 		pthread_cleanup_pop(0);
 
 		if (a_swap(control, 2) == 3)
