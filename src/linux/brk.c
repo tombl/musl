@@ -7,27 +7,25 @@
 #include "pthread_impl.h"
 
 extern void __heap_end; // synthesised by linker
-static void *heap_limit;
+
+/* The kernel's break: the end of the memory, which starts beyond __heap_end. */
+static uintptr_t limit;
 
 static void *current = &__heap_end;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * The kernel grows the memory, so that it counts the pages before the program
+ * has them and can refuse. As elsewhere, it returns the old break if it does.
+ */
 static int _brk(void *end) {
-	if (!heap_limit)
-		heap_limit = (void *)(__builtin_wasm_memory_size(0) * PAGESIZE);
-
 	if (end < current) goto fail;
 
-	if (end <= heap_limit) {
-		current = end;
-		return 0;
+	if ((uintptr_t)end > limit) {
+		uintptr_t new = __syscall(SYS_brk, end);
+		if (new > -4096UL || (uintptr_t)end > new) goto fail;
+		limit = new;
 	}
-
-	size_t bytes = (uintptr_t)end - (uintptr_t)heap_limit;
-	size_t pages = (bytes + PAGESIZE - 1) / PAGESIZE;
-
-	if (__builtin_wasm_memory_grow(0, pages) == SIZE_MAX) goto fail;
-	heap_limit = (void *)(__builtin_wasm_memory_size(0) * PAGESIZE);
 	current = end;
 
 	return 0;
