@@ -10,6 +10,9 @@
 
 #ifdef __wasm__
 hidden void __wasm_init_tls(void *);
+static void no_libraries(void) {}
+/* The dynamic linker gives the thread its libraries' thread-local storage. */
+weak_alias(no_libraries, __dl_thread_init);
 #endif
 
 static void dummy_0()
@@ -203,6 +206,7 @@ static int start(void *p)
 	struct start_args *args = p;
 #ifdef __wasm__
 	__wasm_init_tls(args->wasm_tls);
+	__dl_thread_init();
 #endif
 	int state = args->control;
 	if (state) {
@@ -223,6 +227,7 @@ static int start_c11(void *p)
 	struct start_args *args = p;
 #ifdef __wasm__
 	__wasm_init_tls(args->wasm_tls);
+	__dl_thread_init();
 #endif
 	int (*start)(void*) = (int(*)(void*)) args->start_func;
 	__pthread_exit((void *)(uintptr_t)start(args->start_arg));

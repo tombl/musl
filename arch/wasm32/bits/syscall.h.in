@@ -350,6 +350,8 @@
 #define __NR_vmsplice 75
 #define __NR_wait4 260
 #define __NR_waitid 95
+#define __NR_wasm_code_load (__NR_arch_specific_syscall + 9)
+#define __NR_wasm_code_unload (__NR_arch_specific_syscall + 10)
 #define __NR_wasm_sem_getvalue (__NR_arch_specific_syscall + 8)
 #define __NR_wasm_sem_open (__NR_arch_specific_syscall + 2)
 #define __NR_wasm_sem_post (__NR_arch_specific_syscall + 7)
