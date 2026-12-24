@@ -359,3 +359,6 @@
 #define __NR_wasm_sem_wait (__NR_arch_specific_syscall + 4)
 #define __NR_write 64
 #define __NR_writev 66
+#define __NR_munmap 215
+#define __NR_mremap 216
+#define __NR_mmap2 222

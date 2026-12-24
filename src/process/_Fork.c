@@ -1,4 +1,5 @@
 #include <unistd.h>
+#include <errno.h>
 #include <signal.h>
 #include "syscall.h"
 #include "libc.h"
@@ -26,14 +27,16 @@ void __post_Fork(int ret)
 	if (!ret) __aio_atfork(1);
 }
 
-#ifndef __wasm__
 pid_t _Fork(void)
 {
 	pid_t ret;
 	sigset_t set;
 	__block_all_sigs(&set);
 	LOCK(__abort_lock);
-#ifdef SYS_fork
+#ifdef __wasm__
+	/* The call stack is out of reach, so nothing can copy it. */
+	ret = -ENOSYS;
+#elif defined(SYS_fork)
 	ret = __syscall(SYS_fork);
 #else
 	ret = __syscall(SYS_clone, SIGCHLD, 0);
@@ -42,4 +45,3 @@ pid_t _Fork(void)
 	__restore_sigs(&set);
 	return __syscall_ret(ret);
 }
-#endif
