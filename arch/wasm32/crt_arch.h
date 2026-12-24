@@ -26,4 +26,12 @@ hidden void _start(void) {
 
 	exit(__main_void());
 }
+
+/*
+ * The kernel starts a program at the first slot of its table. The linker gives
+ * slots out in the order it meets a reference to a function, and it links this
+ * file first.
+ */
+__attribute__((__used__, __retain__, __visibility__("hidden")))
+void (*const __entry_slot)(void) = _start;
 #endif
