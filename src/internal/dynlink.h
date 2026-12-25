@@ -43,6 +43,7 @@ enum {
 	REL_TLSDESC,
 	REL_FUNCDESC,
 	REL_FUNCDESC_VAL,
+	REL_TABLE_RELATIVE,
 };
 
 struct fdpic_loadseg {
@@ -67,6 +68,12 @@ struct fdpic_dummy_loadmap {
 
 #ifndef DL_FDPIC
 #define DL_FDPIC 0
+#endif
+
+/* The files are wasm modules, with ELF's tables as data. Code is mapped with
+ * tmap(), and the address of a function is a slot of the function table. */
+#ifndef DL_TMAP
+#define DL_TMAP 0
 #endif
 
 #ifndef DL_NOMMU_SUPPORT
