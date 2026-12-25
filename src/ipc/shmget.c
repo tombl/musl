@@ -3,6 +3,7 @@
 #include "syscall.h"
 #include "ipc.h"
 
+#ifndef __wasm__
 int shmget(key_t key, size_t size, int flag)
 {
 	if (size > PTRDIFF_MAX) size = SIZE_MAX;
@@ -12,3 +13,4 @@ int shmget(key_t key, size_t size, int flag)
 	return syscall(SYS_ipc, IPCOP_shmget, key, size, flag);
 #endif
 }
+#endif

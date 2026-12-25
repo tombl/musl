@@ -2,6 +2,7 @@
 #include "syscall.h"
 #include "ipc.h"
 
+#ifndef __wasm__
 int shmdt(const void *addr)
 {
 #ifndef SYS_ipc
@@ -10,3 +11,4 @@ int shmdt(const void *addr)
 	return syscall(SYS_ipc, IPCOP_shmdt, 0, 0, 0, addr);
 #endif
 }
+#endif
