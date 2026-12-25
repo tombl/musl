@@ -3437,6 +3437,18 @@ enum
 #define R_LARCH_TLS_GD_PCREL20_S2           125
 #define R_LARCH_TLS_DESC_PCREL20_S2         126
 
+/* A wasm module for Linux carries ELF's program headers and dynamic section.
+ * The slots of the function table that its code takes are a segment. */
+#define PT_WASM_TABLE 0x6d736177
+
+#define R_WASM_NONE           0
+#define R_WASM_ADDR           1
+#define R_WASM_RELATIVE       2
+#define R_WASM_TABLE_RELATIVE 3
+#define R_WASM_DTPMOD         4
+#define R_WASM_DTPOFF         5
+#define R_WASM_TPOFF          6
+
 #ifdef __cplusplus
 }
 #endif

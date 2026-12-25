@@ -1,4 +1,3 @@
-#ifndef __wasm__
 #define _GNU_SOURCE
 #define SYSCALL_NO_TLS 1
 #include <stdlib.h>
@@ -24,6 +23,9 @@
 #include "fork_impl.h"
 #include "libc.h"
 #include "dynlink.h"
+#if DL_TMAP
+#include <sys/tmap.h>
+#endif
 
 static size_t ldso_page_size;
 /* libc.h may have defined a macro for dynamic PAGE_SIZE already, but
@@ -113,6 +115,10 @@ struct dso {
 #else
 	struct fdpic_loadmap *loadmap;
 #endif
+	/* Of the function table, if it is mapped there. */
+	unsigned char *slots;
+	size_t nslots;
+	void *mem;
 	struct funcdesc {
 		void *addr;
 		size_t *got;
@@ -217,8 +223,21 @@ static void (*fdbarrier(void *p))()
 #else
 #define laddr(p, v) (void *)((p)->base + (v))
 #define laddr_pg(p, v) laddr(p, v)
-#define fpaddr(p, v) ((void (*)())laddr(p, v))
+#define fpaddr(p, v) ((void (*)())codeaddr(p, v))
 #endif
+
+/* The same for code. */
+#if DL_TMAP
+#define codeaddr(p, v) (void *)((p)->slots + (v))
+#else
+#define codeaddr(p, v) laddr(p, v)
+#endif
+
+static void *symaddr(const struct dso *p, const Sym *sym)
+{
+	return (sym->st_info&0xf) == STT_FUNC
+		? codeaddr(p, sym->st_value) : laddr(p, sym->st_value);
+}
 
 static void decode_vec(size_t *v, size_t *a, size_t cnt)
 {
@@ -455,7 +474,7 @@ static void do_relocs(struct dso *dso, size_t *rel, size_t rel_size, size_t stri
 			def.dso = dso;
 		}
 
-		sym_val = def.sym ? (size_t)laddr(def.dso, def.sym->st_value) : 0;
+		sym_val = def.sym ? (size_t)symaddr(def.dso, def.sym) : 0;
 		tls_val = def.sym ? def.sym->st_value : 0;
 
 		if ((type == REL_TPOFF || type == REL_TPOFF_NEG)
@@ -479,6 +498,9 @@ static void do_relocs(struct dso *dso, size_t *rel, size_t rel_size, size_t stri
 			break;
 		case REL_RELATIVE:
 			*reloc_addr = (size_t)base + addend;
+			break;
+		case REL_TABLE_RELATIVE:
+			*reloc_addr = (size_t)codeaddr(dso, addend);
 			break;
 		case REL_SYM_OR_REL:
 			if (sym) *reloc_addr = sym_val + addend;
@@ -618,6 +640,9 @@ static void reclaim_gaps(struct dso *dso)
 	Phdr *ph = dso->phdr;
 	size_t phcnt = dso->phnum;
 
+	/* Segments of a wasm module share pages. */
+	if (DL_TMAP) return;
+
 	for (; phcnt--; ph=(void *)((char *)ph+dso->phentsize)) {
 		if (ph->p_type!=PT_LOAD) continue;
 		if ((ph->p_flags&(PF_R|PF_W))!=(PF_R|PF_W)) continue;
@@ -642,6 +667,110 @@ static ssize_t read_loop(int fd, void *p, size_t n)
 	return n;
 }
 
+#if DL_TMAP
+/* The path of the loader that the program asks for. */
+static char interp[256];
+
+/* A dynamic wasm module starts with custom sections: "linux.interp", if it is
+ * a program, holds the path of its loader, and "linux.dynamic" an ELF header.
+ * The header's offsets are offsets in the file. Moves it to the start. */
+static int find_ehdr(Ehdr *buf, size_t len)
+{
+	const unsigned char *p = (void *)buf, *end = p+len;
+	if (len < 8 || memcmp(p, "\0asm\1\0\0", 8)) return -1;
+	p += 8;
+	while (end-p > 2 && !*p++) {
+		size_t size = 0, nlen;
+		for (int i=0; p<end; i+=7) {
+			size |= (size_t)(*p&0x7f)<<i;
+			if (!(*p++&0x80) || i>=28) break;
+		}
+		if (p==end || size > end-p || (nlen = *p) >= size) return -1;
+		const void *name = p+1, *data = p+1+nlen;
+		size_t n = size-1-nlen;
+		if (nlen==13 && !memcmp(name, "linux.dynamic", 13)) {
+			if (n < sizeof *buf) return -1;
+			memmove(buf, data, sizeof *buf);
+			return 0;
+		}
+		if (nlen==12 && !memcmp(name, "linux.interp", 12)
+		    && n < sizeof interp && !interp[0]) {
+			memcpy(interp, data, n);
+			interp[n] = 0;
+		}
+		p += size;
+	}
+	return -1;
+}
+static void unmap_library(struct dso *dso)
+{
+	if (dso->nslots) tunmap((tmap_slot)dso->slots, dso->nslots, 0);
+	free(dso->mem);
+}
+
+static void *map_library(int fd, struct dso *dso)
+{
+	Ehdr buf[(896+sizeof(Ehdr))/sizeof(Ehdr)], *eh = buf;
+	Phdr *ph, *phdrs = 0;
+	size_t phsize, dyn=0, size=0, align=1, nslots=0, tls_image=0, i;
+	struct stat st;
+	tmap_slot slots;
+
+	ssize_t l = read(fd, buf, sizeof buf);
+	if (l<0) return 0;
+	if (find_ehdr(buf, l) || eh->e_type != ET_DYN)
+		goto noexec;
+	phsize = eh->e_phentsize * eh->e_phnum;
+	if (!(phdrs = malloc(phsize))) return 0;
+	l = pread(fd, phdrs, phsize, eh->e_phoff);
+	if (l < 0 || fstat(fd, &st)) goto error;
+	if (l != phsize) goto noexec;
+	for (i=eh->e_phnum, ph=phdrs; i; i--, ph=(void *)((char *)ph+eh->e_phentsize)) {
+		if (ph->p_type == PT_DYNAMIC) {
+			dyn = ph->p_vaddr;
+		} else if (ph->p_type == PT_TLS) {
+			tls_image = ph->p_vaddr;
+			dso->tls.align = ph->p_align;
+			dso->tls.len = ph->p_filesz;
+			dso->tls.size = ph->p_memsz;
+		} else if (ph->p_type == PT_WASM_TABLE) {
+			nslots = ph->p_memsz;
+		} else if (ph->p_type == PT_LOAD) {
+			if (ph->p_vaddr+ph->p_memsz > size)
+				size = ph->p_vaddr+ph->p_memsz;
+			if (ph->p_align > align) align = ph->p_align;
+		}
+	}
+	if (!dyn || !nslots) goto noexec;
+
+	/* The memory comes from malloc, so it need not be whole pages. */
+	dso->mem = calloc(1, size+align-1);
+	if (!dso->mem) goto error;
+	dso->base = dso->map = (void *)ALIGN((uintptr_t)dso->mem, align);
+	dso->map_len = size;
+	slots = tmap(0, nslots, 0, fd, 0, st.st_size, dso->base);
+	if (slots == TMAP_FAILED) goto error;
+	dso->slots = (void *)slots;
+	dso->nslots = nslots;
+	/* Only a wasm module's own code can put its data into memory. */
+	slots();
+
+	eh = (void *)dso->base;
+	dso->phdr = laddr(dso, eh->e_phoff);
+	dso->phnum = eh->e_phnum;
+	dso->phentsize = eh->e_phentsize;
+	dso->dynv = laddr(dso, dyn);
+	if (dso->tls.size) dso->tls.image = laddr(dso, tls_image);
+	free(phdrs);
+	return dso->map;
+noexec:
+	errno = ENOEXEC;
+error:
+	unmap_library(dso);
+	free(phdrs);
+	return 0;
+}
+#else
 static void *mmap_fixed(void *p, size_t n, int prot, int flags, int fd, off_t off)
 {
 	static int no_map_fixed;
@@ -873,6 +1002,8 @@ error:
 	return 0;
 }
 
+#endif
+
 static int path_open(const char *name, const char *s, char *buf, size_t buf_size)
 {
 	size_t l;
@@ -1015,6 +1146,9 @@ static size_t count_syms(struct dso *p)
 	return nsym;
 }
 
+#if DL_TMAP
+#define dl_mmap(n) calloc(1, n)
+#else
 static void *dl_mmap(size_t n)
 {
 	void *p;
@@ -1026,6 +1160,7 @@ static void *dl_mmap(size_t n)
 #endif
 	return (unsigned long)p > -4096UL ? 0 : p;
 }
+#endif
 
 static void makefuncdescs(struct dso *p)
 {
@@ -1425,6 +1560,7 @@ static void reloc_all(struct dso *p)
 		if (!DL_FDPIC)
 			do_relr_relocs(p, laddr(p, dyn[DT_RELR]), dyn[DT_RELRSZ]);
 
+#if !DL_TMAP
 		if (head != &ldso && p->relro_start != p->relro_end) {
 			long ret = __syscall(SYS_mprotect, laddr(p, p->relro_start),
 				p->relro_end-p->relro_start, PROT_READ);
@@ -1435,6 +1571,7 @@ static void reloc_all(struct dso *p)
 				if (runtime) longjmp(*rtld_fail, 1);
 			}
 		}
+#endif
 
 		p->relocated = 1;
 	}
@@ -1456,6 +1593,8 @@ static void kernel_mapped_dso(struct dso *p)
 					ph->p_memsz < DEFAULT_STACK_MAX ?
 					ph->p_memsz : DEFAULT_STACK_MAX;
 			}
+		} else if (DL_TMAP && ph->p_type == PT_WASM_TABLE) {
+			p->nslots = ph->p_vaddr + ph->p_memsz;
 		}
 		if (ph->p_type != PT_LOAD) continue;
 		if (ph->p_vaddr < min_addr)
@@ -1768,7 +1907,7 @@ hidden void __dls2(unsigned char *base, size_t *sp)
 	 * load across the above relocation processing. */
 	struct symdef dls2b_def = find_sym(&ldso, "__dls2b", 0);
 	if (DL_FDPIC) ((stage3_func)&ldso.funcdescs[dls2b_def.sym-ldso.syms])(sp, auxv);
-	else ((stage3_func)laddr(&ldso, dls2b_def.sym->st_value))(sp, auxv);
+	else ((stage3_func)symaddr(&ldso, dls2b_def.sym))(sp, auxv);
 }
 
 /* Stage 2b sets up a valid thread pointer, which requires relocations
@@ -1792,7 +1931,7 @@ void __dls2b(size_t *sp, size_t *auxv)
 
 	struct symdef dls3_def = find_sym(&ldso, "__dls3", 0);
 	if (DL_FDPIC) ((stage3_func)&ldso.funcdescs[dls3_def.sym-ldso.syms])(sp, auxv);
-	else ((stage3_func)laddr(&ldso, dls3_def.sym->st_value))(sp, auxv);
+	else ((stage3_func)symaddr(&ldso, dls3_def.sym))(sp, auxv);
 }
 
 /* Stage 3 of the dynamic linker is called with the dynamic linker/libc
@@ -1836,7 +1975,7 @@ void __dls3(size_t *sp, size_t *auxv)
 	/* If the main program was already loaded by the kernel,
 	 * AT_PHDR will point to some location other than the dynamic
 	 * linker's program headers. */
-	if (aux[AT_PHDR] != (size_t)ldso.phdr) {
+	if (!DL_TMAP && aux[AT_PHDR] != (size_t)ldso.phdr) {
 		size_t interp_off = 0;
 		size_t tls_image = 0;
 		/* Find load address of the main program, via AT_PHDR vs PT_PHDR. */
@@ -1864,6 +2003,25 @@ void __dls3(size_t *sp, size_t *auxv)
 		else
 			app.name = argv[0];
 		kernel_mapped_dso(&app);
+#if DL_TMAP
+	} else if (aux[0] & (1UL<<AT_EXECFD)) {
+		/* The kernel leaves the mapping to us, and opened the file. */
+		Ehdr *ehdr = map_library(aux[AT_EXECFD], &app);
+		if (!ehdr) {
+			dprintf(2, "%s: cannot load program: %s\n",
+				argv[0], strerror(errno));
+			_exit(127);
+		}
+		close(aux[AT_EXECFD]);
+		ldso.name = interp;
+		if (strncmp((char *)aux[AT_EXECFN], "/proc/", 6))
+			app.name = (char *)aux[AT_EXECFN];
+		else
+			app.name = argv[0];
+		/* It's what /proc/self/exe is. */
+		app.kernel_mapped = 1;
+		aux[AT_ENTRY] = (size_t)codeaddr(&app, ehdr->e_entry);
+#endif
 	} else {
 		int fd;
 		char *ldname = argv[0];
@@ -1916,7 +2074,7 @@ void __dls3(size_t *sp, size_t *auxv)
 		close(fd);
 		ldso.name = ldname;
 		app.name = argv[0];
-		aux[AT_ENTRY] = (size_t)laddr(&app, ehdr->e_entry);
+		aux[AT_ENTRY] = (size_t)codeaddr(&app, ehdr->e_entry);
 		/* Find the name that would have been used for the dynamic
 		 * linker had ldd not taken its place. */
 		if (ldd_mode) {
@@ -1924,6 +2082,9 @@ void __dls3(size_t *sp, size_t *auxv)
 				if (app.phdr[i].p_type == PT_INTERP)
 					ldso.name = laddr(&app, app.phdr[i].p_vaddr);
 			}
+#if DL_TMAP
+			if (interp[0]) ldso.name = interp;
+#endif
 			dprintf(1, "\t%s (%p)\n", ldso.name, ldso.base);
 		}
 	}
@@ -2230,10 +2391,17 @@ end:
 	return p;
 }
 
-hidden int __dl_invalid_handle(void *h)
+/* Unlike __dl_invalid_handle, this leaves dlerror's message alone. */
+static int valid_handle(void *h)
 {
 	struct dso *p;
-	for (p=head; p; p=p->next) if (h==p) return 0;
+	for (p=head; p; p=p->next) if (h==p) return 1;
+	return 0;
+}
+
+hidden int __dl_invalid_handle(void *h)
+{
+	if (valid_handle(h)) return 0;
 	error("Invalid library handle %p", (void *)h);
 	return 1;
 }
@@ -2245,6 +2413,10 @@ static void *addr2dso(size_t a)
 	if (DL_FDPIC) for (p=head; p; p=p->next) {
 		i = count_syms(p);
 		if (a-(size_t)p->funcdescs < i*sizeof(*p->funcdescs))
+			return p;
+	}
+	if (DL_TMAP) for (p=head; p; p=p->next) {
+		if (a-(size_t)p->slots < p->nslots)
 			return p;
 	}
 	for (p=head; p; p=p->next) {
@@ -2274,6 +2446,13 @@ static void *addr2dso(size_t a)
 static void *do_dlsym(struct dso *p, const char *s, void *ra)
 {
 	int use_deps = 0;
+	/* RTLD_NEXT is an address in the caller's file, in place of ra; see
+	 * bits/dlfcn.h. A handle is the address of a struct dso, which may lie
+	 * in a file too, as ldso does. */
+	if (DL_TMAP && p && !valid_handle(p) && addr2dso((size_t)p)) {
+		ra = p;
+		p = RTLD_NEXT;
+	}
 	if (p == head || p == RTLD_DEFAULT) {
 		p = head;
 	} else if (p == RTLD_NEXT) {
@@ -2293,7 +2472,7 @@ static void *do_dlsym(struct dso *p, const char *s, void *ra)
 		return __tls_get_addr((tls_mod_off_t []){def.dso->tls_id, def.sym->st_value-DTP_OFFSET});
 	if (DL_FDPIC && (def.sym->st_info&0xf) == STT_FUNC)
 		return def.dso->funcdescs + (def.sym - def.dso->syms);
-	return laddr(def.dso, def.sym->st_value);
+	return symaddr(def.dso, def.sym);
 }
 
 int dladdr(const void *addr_arg, Dl_info *info)
@@ -2326,17 +2505,20 @@ int dladdr(const void *addr_arg, Dl_info *info)
 		}
 	}
 
+	int is_slot = addr-(size_t)p->slots < p->nslots;
 	if (!best) for (; nsym; nsym--, sym++) {
+		if (DL_TMAP && is_slot != ((sym->st_info&0xf) == STT_FUNC))
+			continue;
 		if (sym->st_value
 		 && (1<<(sym->st_info&0xf) & OK_TYPES)
 		 && (1<<(sym->st_info>>4) & OK_BINDS)) {
-			size_t symaddr = (size_t)laddr(p, sym->st_value);
-			if (symaddr > addr || symaddr <= best)
+			size_t saddr = (size_t)symaddr(p, sym);
+			if (saddr > addr || saddr <= best)
 				continue;
-			best = symaddr;
+			best = saddr;
 			bestsym = sym;
-			besterr = addr - symaddr;
-			if (addr == symaddr)
+			besterr = addr - saddr;
+			if (addr == saddr)
 				break;
 		}
 	}
@@ -2453,5 +2635,3 @@ static void set_errno_impl(int e)
 static void set_errno_noop(int e)
 {
 }
-
-#endif

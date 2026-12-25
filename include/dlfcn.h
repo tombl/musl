@@ -14,7 +14,7 @@ extern "C" {
 #define RTLD_GLOBAL 256
 #define RTLD_LOCAL  0
 
-#define RTLD_NEXT    ((void *)-1)
+#include <bits/dlfcn.h>
 #define RTLD_DEFAULT ((void *)0)
 
 #define RTLD_DI_LINKMAP 2
