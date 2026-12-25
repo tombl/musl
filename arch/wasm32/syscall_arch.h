@@ -13,3 +13,5 @@ static inline long __syscall3(long n, long a, long b, long c)                   
 static inline long __syscall4(long n, long a, long b, long c, long d)                           { return __wasm_syscall(n, a, b, c, d, 0, 0); }
 static inline long __syscall5(long n, long a, long b, long c, long d, long e)                   { return __wasm_syscall(n, a, b, c, d, e, 0); }
 static inline long __syscall6(long n, long a, long b, long c, long d, long e, long f)           { return __wasm_syscall(n, a, b, c, d, e, f); }
+
+#define IPC_64 0
