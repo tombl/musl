@@ -237,7 +237,9 @@ void psignal(int, const char *);
 
 #if defined(_XOPEN_SOURCE) || defined(_BSD_SOURCE) || defined(_GNU_SOURCE)
 int killpg(pid_t, int);
+#ifndef __wasm__
 int sigaltstack(const stack_t *__restrict, stack_t *__restrict);
+#endif
 int sighold(int);
 int sigignore(int);
 int siginterrupt(int, int);

@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include "syscall.h"
 
+#ifndef __wasm__
 int sigaltstack(const stack_t *restrict ss, stack_t *restrict old)
 {
 	if (ss) {
@@ -18,3 +19,4 @@ int sigaltstack(const stack_t *restrict ss, stack_t *restrict old)
 	}
 	return syscall(SYS_sigaltstack, ss, old);
 }
+#endif
