@@ -8,7 +8,9 @@
 #include <string.h>
 #include <stddef.h>
 
-#ifdef __wasm__
+/* A static program for wasm has thread-local storage apart from the rest. */
+#if defined(__wasm__) && !defined(__PIC__)
+#define WASM_STATIC_TLS
 hidden void __wasm_init_tls(void *);
 #endif
 
@@ -191,7 +193,7 @@ void __do_cleanup_pop(struct __ptcb *cb)
 struct start_args {
 	void *(*start_func)(void *);
 	void *start_arg;
-#ifdef __wasm__
+#ifdef WASM_STATIC_TLS
 	void *wasm_tls;
 #endif
 	volatile int control;
@@ -201,7 +203,7 @@ struct start_args {
 static int start(void *p)
 {
 	struct start_args *args = p;
-#ifdef __wasm__
+#ifdef WASM_STATIC_TLS
 	__wasm_init_tls(args->wasm_tls);
 #endif
 	int state = args->control;
@@ -221,7 +223,7 @@ static int start(void *p)
 static int start_c11(void *p)
 {
 	struct start_args *args = p;
-#ifdef __wasm__
+#ifdef WASM_STATIC_TLS
 	__wasm_init_tls(args->wasm_tls);
 #endif
 	int (*start)(void*) = (int(*)(void*)) args->start_func;
@@ -253,7 +255,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 	size_t size, guard;
 	struct pthread *self, *new;
 	unsigned char *map = 0, *stack = 0, *tsd = 0, *stack_limit;
-#ifdef __wasm__
+#ifdef WASM_STATIC_TLS
 	unsigned char *wasm_tls;
 	size_t wasm_tls_size = __builtin_wasm_tls_size();
 	size_t wasm_tls_align = __builtin_wasm_tls_align();
@@ -302,7 +304,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 		if (need < size/8 && need < 2048) {
 			tsd = stack - __pthread_tsd_size;
 			stack = tsd - libc.tls_size;
-#ifdef __wasm__
+#ifdef WASM_STATIC_TLS
 			wasm_tls = (void *)((uintptr_t)(stack - wasm_tls_size)
 				& -wasm_tls_align);
 			stack = wasm_tls;
@@ -337,13 +339,13 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 		}
 		#endif
 		tsd = map + size - __pthread_tsd_size;
-#ifdef __wasm__
+#ifdef WASM_STATIC_TLS
 		wasm_tls = (void *)((uintptr_t)(tsd - libc.tls_size - wasm_tls_size)
 			& -wasm_tls_align);
 #endif
 		if (!stack) {
 			stack = tsd - libc.tls_size;
-#ifdef __wasm__
+#ifdef WASM_STATIC_TLS
 			stack = wasm_tls;
 #endif
 			stack_limit = map + guard;
@@ -376,7 +378,7 @@ int __pthread_create(pthread_t *restrict res, const pthread_attr_t *restrict att
 	struct start_args *args = (void *)stack;
 	args->start_func = entry;
 	args->start_arg = arg;
-#ifdef __wasm__
+#ifdef WASM_STATIC_TLS
 	args->wasm_tls = wasm_tls;
 #endif
 	args->control = attr._a_sched ? 1 : 0;
