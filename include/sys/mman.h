@@ -110,10 +110,6 @@ extern "C" {
 #define MREMAP_DONTUNMAP 4
 
 #define MLOCK_ONFAULT 0x01
-
-#define MFD_CLOEXEC 0x0001U
-#define MFD_ALLOW_SEALING 0x0002U
-#define MFD_HUGETLB 0x0004U
 #endif
 
 #include <bits/mman.h>
@@ -135,7 +131,6 @@ int munlockall (void);
 #ifdef _GNU_SOURCE
 void *mremap (void *, size_t, size_t, int, ...);
 int remap_file_pages (void *, size_t, int, size_t, int);
-int memfd_create (const char *, unsigned);
 int mlock2 (const void *, size_t, unsigned);
 #endif
 
@@ -149,6 +144,13 @@ int mincore (void *, size_t, unsigned char *);
 #define off64_t off_t
 #endif
 
+#endif
+
+#ifdef _GNU_SOURCE
+#define MFD_CLOEXEC 0x0001U
+#define MFD_ALLOW_SEALING 0x0002U
+#define MFD_HUGETLB 0x0004U
+int memfd_create (const char *, unsigned);
 #endif
 
 int shm_open (const char *, int, mode_t);
