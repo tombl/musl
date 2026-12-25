@@ -24,7 +24,7 @@
 #define realloc __libc_realloc
 #define free __libc_free
 
-// #define USE_MADV_FREE
+#define USE_MADV_FREE 0
 
 #if USE_REAL_ASSERT
 #include <assert.h>
@@ -33,15 +33,33 @@
 #define assert(x) do { if (!(x)) a_crash(); } while(0)
 #endif
 
-#ifndef __wasm__
+#ifdef __wasm__
+/* Linear memory has no mappings. wasm32/map.c hands out page-aligned regions
+ * of the sbrk heap instead, for mallocng only: programs have no mmap. */
+#define brk(p) ((uintptr_t)-1)
+#define mmap(p, len, prot, flags, fd, off) __malloc_map_alloc(len)
+#define munmap(p, len) __malloc_map_free(p, len)
+#define madvise(p, len, advice) 0
+#define mremap(p, old, len, flags) __malloc_map_resize(p, old, len)
+#define mprotect(p, len, prot) 0
+
+__attribute__((__visibility__("hidden")))
+void *__malloc_map_alloc(size_t);
+
+__attribute__((__visibility__("hidden")))
+void __malloc_map_free(void *, size_t);
+
+__attribute__((__visibility__("hidden")))
+void *__malloc_map_resize(void *, size_t, size_t);
+#else
 #define brk(p) ((uintptr_t)__syscall(SYS_brk, p))
-#endif
 
 #define mmap __mmap
 #define munmap __munmap
 #define madvise __madvise
 #define mremap __mremap
 #define mprotect __mprotect
+#endif
 
 #define DISABLE_ALIGNED_ALLOC (__malloc_replaced && !__aligned_alloc_replaced)
 

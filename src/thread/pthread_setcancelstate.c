@@ -6,6 +6,10 @@ int __pthread_setcancelstate(int new, int *old)
 	struct pthread *self = __pthread_self();
 	if (old) *old = self->canceldisable;
 	self->canceldisable = new;
+#ifdef __wasm__
+	/* Pairs with pthread_cancel, which reads this after setting cancel. */
+	a_barrier();
+#endif
 	return 0;
 }
 

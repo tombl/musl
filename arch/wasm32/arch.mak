@@ -19,3 +19,15 @@ WASM_SJLJ_OBJS = \
 	obj/src/setjmp/wasm32/wasm_longjmp.o obj/src/setjmp/wasm32/wasm_longjmp.lo \
 	obj/src/signal/wasm32/siglongjmp.o obj/src/signal/wasm32/siglongjmp.lo
 $(WASM_SJLJ_OBJS): CFLAGS_ALL += -mllvm -wasm-enable-sjlj
+
+# mallocng's stand-ins for mmap, munmap and mremap are macros in its own glue.h.
+# A program that calls the real functions must still fail to link.
+all: obj/no-mmap
+obj/no-mmap: lib/libc.a
+	for f in mmap munmap mremap; do \
+		echo "void $$f(void); void _start(void) { $$f(); }" | \
+		$(CC) $(CFLAGS) -nostdlib -x c - -x none lib/libc.a -o $@.wasm 2>$@.log; \
+		grep -q "undefined symbol: $$f$$" $@.log || { \
+			echo "a program that calls $$f() links" >&2; cat $@.log >&2; exit 1; }; \
+	done
+	touch $@

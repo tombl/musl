@@ -54,6 +54,7 @@ struct malloc_context {
 	size_t usage_by_class[48];
 	uint8_t unmap_seq[32], bounces[32];
 	uint8_t seq;
+	uintptr_t brk;
 };
 
 __attribute__((__visibility__("hidden")))
@@ -70,14 +71,6 @@ struct meta *alloc_meta(void);
 
 __attribute__((__visibility__("hidden")))
 int is_allzero(void *);
-
-#ifdef __wasm__
-__attribute__((__visibility__("hidden")))
-void *__malloc_map_alloc(size_t);
-
-__attribute__((__visibility__("hidden")))
-void __malloc_map_free(void *, size_t);
-#endif
 
 static inline void queue(struct meta **phead, struct meta *m)
 {
