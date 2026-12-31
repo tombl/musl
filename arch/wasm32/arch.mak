@@ -1,24 +1,20 @@
 CC = clang
-CFLAGS += --target=wasm32 -matomics -mbulk-memory
+CFLAGS += --target=wasm32-unknown-linux-musl -matomics -mbulk-memory
 LDFLAGS =
 CROSS_COMPILE = llvm-
-LIBCC =
 
-# longjmp is implemented with LLVM's Wasm SjLj lowering. __wasm_longjmp uses
-# __builtin_wasm_throw, and any musl translation unit that itself calls longjmp
-# (siglongjmp) must be compiled with the pass enabled so the call is rewritten.
-# Scoped to these objects so the rest of libc stays free of the Wasm
-# exception-handling feature; a guest only requires it if it uses setjmp.
-#
-# Only wasm_longjmp.c (the __builtin_wasm_throw helper) and siglongjmp.c (which
-# calls longjmp) go through the pass. setjmp.c and longjmp.c are excluded: the
-# setjmp/longjmp helpers are plain memory writes, and running the pass over the
-# real setjmp/longjmp definitions rejects the _setjmp/_longjmp weak aliases as
-# "indirect use of setjmp" or collides with the __wasm_longjmp symbol.
-WASM_SJLJ_OBJS = \
-	obj/src/setjmp/wasm32/wasm_longjmp.o obj/src/setjmp/wasm32/wasm_longjmp.lo \
-	obj/src/signal/wasm32/siglongjmp.o obj/src/signal/wasm32/siglongjmp.lo
-$(WASM_SJLJ_OBJS): CFLAGS_ALL += -mllvm -wasm-enable-sjlj
+# The kernel starts the loader in an empty address space, so it's linked at a
+# fixed address like a static program. It must accept as much memory as any
+# program may ask for; the kernel applies the program's own limit. Its ELF tables
+# hold file offsets, which wasm-opt would leave wrong.
+LDSO_LINK = -static --no-wasm-opt -Wl,--export-dynamic -Wl,-soname,libc.so \
+	-Wl,--max-memory=$(shell echo $$((65536*65536)))
+
+# On Linux, LLVM lowers calls of setjmp and longjmp to calls of the helpers here
+# and a wasm exception. It rejects the functions of that name themselves, which
+# are plain memory writes, as an "indirect use".
+WASM_NO_SJLJ_OBJS = $(foreach o,setjmp longjmp,obj/src/setjmp/wasm32/$(o).o obj/src/setjmp/wasm32/$(o).lo)
+$(WASM_NO_SJLJ_OBJS): CFLAGS_ALL += -mllvm -wasm-enable-sjlj=false
 
 # mallocng's stand-ins for mmap, munmap and mremap are macros in its own glue.h.
 # A program that calls the real functions must still fail to link.

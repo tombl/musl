@@ -78,7 +78,11 @@ int __clone(int (*func)(void *), void *stack, int flags, void *arg, ...) {
   struct clone_entry_arg *args = (void *)child_stack;
   *args = (struct clone_entry_arg) {
     .stack = (void *)child_stack,
+#ifdef __PIC__
+    .tls_base = flags & CLONE_SETTLS ? tls : (void *)__get_tp(),
+#else
     .tls_base = get_tls_base(),
+#endif
     .func = func,
     .arg = arg,
   };
