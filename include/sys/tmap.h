@@ -13,10 +13,9 @@ typedef void (*tmap_slot)(void);
 
 #define TMAP_FAILED ((tmap_slot) -1)
 
-#define TMAP_RESERVE 1
-#define TMAP_FIXED   2
-#define TMAP_NOWAIT  4
-#define TMAP_THREAD  8
+#define TMAP_FIXED   1
+#define TMAP_NOWAIT  2
+#define TMAP_THREAD  4
 
 tmap_slot tmap(tmap_slot, size_t, int, int, off_t, size_t, void *);
 int tunmap(tmap_slot, size_t, int);
